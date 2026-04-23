@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Scuba Cat Web - Hand Tracking</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+  <style>
+    body { margin: 0; background: #222; display: flex; flex-direction: column; align-items: center; font-family: sans-serif; overflow: hidden; }
+    .container { position: relative; width: 100vw; height: 100vh; display: flex; justify-content: center; align-items: center; }
+    
+    /* El video se oculta, usamos el canvas para dibujar */
+    #input_video { display: none; }
+    #output_canvas { width: 100%; height: 100%; object-fit: cover; transform: rotateY(180deg); }
+
+    /* Estilo del GIF */
+    #scuba_gif {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 300px;
+      display: none; /* Oculto por defecto */
+      z-index: 10;
+      border-radius: 20px;
+      box-shadow: 0 0 20px rgba(0,255,255,0.5);
+    }
+
+    #status { position: absolute; top: 10px; color: white; background: rgba(0,0,0,0.5); padding: 10px; border-radius: 5px; }
+  </style>
+</head>
+
+<body>
+  <div id="status">Cargando cámara y modelo...</div>
+  
+  <div class="container">
+    <video id="input_video"></video>
+    <canvas id="output_canvas"></canvas>
+    <img id="scuba_gif" src="scuba-cat.gif" alt="Scuba Cat">
+  </div>
+
+  <script type="module">
+    const videoElement = document.getElementById('input_video');
+    const canvasElement = document.getElementById('output_canvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const gifElement = document.getElementById('scuba_gif');
+    const statusElement = document.getElementById('status');
+
+    let gifActive = false;
+    let historialX = [];
+
+    // --- Lógica de Gestos ---
+    function isHandOpen(landmarks) {
+      return landmarks[8].y < landmarks[6].y && 
+             landmarks[12].y < landmarks[10].y && 
+             landmarks[16].y < landmarks[14].y && 
+             landmarks[20].y < landmarks[18].y;
+    }
+
+    function isHandClosed(landmarks) {
+      return landmarks[8].y > landmarks[6].y && 
+             landmarks[12].y > landmarks[10].y && 
+             landmarks[16].y > landmarks[14].y && 
+             landmarks[20].y > landmarks[18].y;
+    }
+
+    function isHandShaking(xActual) {
+      historialX.push(xActual);
+      if (historialX.length > 5) historialX.shift();
+      if (historialX.length < 5) return false;
+      const desplazamiento = Math.max(...historialX) - Math.min(...historialX);
+      return desplazamiento > 0.04;
+    }
+
+    function onResults(results) {
+      statusElement.innerText = "¡Detección activa!";
+      
+      // Dibujar fondo
+      canvasCtx.save();
+      canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+      canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+      let manoIzqAgitada = false;
+      let manoDerCerrada = false;
+
+      if (results.multiHandLandmarks && results.multiHandedness) {
+        for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+          const landmarks = results.multiHandLandmarks[i];
+          const label = results.multiHandedness[i].label; // "Left" o "Right"
+          
+          // Dibujar puntos de la mano
+          drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#00FF00', lineWidth: 2});
+          drawLandmarks(canvasCtx, landmarks, {color: '#FF0000', lineWidth: 1});
+
+          const xCentro = landmarks[9].x;
+
+          // Lógica de activación (Nota: MediaPipe Web detecta las manos tal cual, 
+          // pero el canvas está espejado con CSS)
+          if (label === "Right") { // Debido al espejo, "Right" suele ser tu mano izquierda real
+            if (isHandOpen(landmarks) && isHandShaking(xCentro)) manoIzqAgitada = true;
+          }
+          if (label === "Left") {
+            if (isHandClosed(landmarks)) manoDerCerrada = true;
+          }
+        }
+      }
+
+      // Activar GIF
+      if (manoIzqAgitada && manoDerCerrada && !gifActive) {
+        activarGif();
+      }
+
+      canvasCtx.restore();
+    }
+
+    function activarGif() {
+      gifActive = true;
+      gifElement.style.display = "block";
+      setTimeout(() => {
+        gifElement.style.display = "none";
+        gifActive = false;
+      }, 3000); // Duración de 3 segundos
+    }
+
+    // --- Configuración de MediaPipe ---
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+
+    hands.setOptions({
+      maxNumHands: 2,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.7,
+      minTrackingConfidence: 0.7
+    });
+
+    hands.onResults(onResults);
+
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        await hands.send({image: videoElement});
+      },
+      width: 1280,
+      height: 720
+    });
+    camera.start();
+
+    // Ajustar resolución del canvas
+    function resizeCanvas() {
+      canvasElement.width = window.innerWidth;
+      canvasElement.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+  </script>
+</body>
+</html>
